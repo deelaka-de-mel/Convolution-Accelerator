@@ -1,0 +1,76 @@
+# DE2-115, Cyclone IV E, PicoRV32 convolution accelerator.
+# Open de2_115.qpf from the project root in Quartus Prime Lite 22.1.
+
+set_global_assignment -name FAMILY "Cyclone IV E"
+set_global_assignment -name DEVICE EP4CE115F29C7
+set_global_assignment -name TOP_LEVEL_ENTITY soc_top
+set_global_assignment -name NUM_PARALLEL_PROCESSORS 4
+
+# SoC and accelerator source files
+
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/accelerator_regs.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/program_ram.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/soc_interconnect.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/uart_tx.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/uart_rx.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/uart_mmio.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/image_ram.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/result_ram.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/window_generator.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/conv_pe.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/quantizer.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/sync_fifo.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/result_writer.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/conv_accelerator_core.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/soc_top.sv
+set_global_assignment -name VERILOG_FILE rtl/program_ram_ip.v
+set_global_assignment -name MIF_FILE firmware.mif
+
+# Third-party PicoRV32 and Intel generated dual-port RAM IP
+
+set_global_assignment -name VERILOG_FILE rtl/picorv32.v
+set_global_assignment -name VERILOG_FILE rtl/image_ram_ip.v
+
+# Timing constraints
+
+set_global_assignment -name SDC_FILE board/de2_115.sdc
+
+# Physical pin assignments (Terasic DE2-115 user manual)
+
+set_location_assignment PIN_Y2 -to CLOCK_50
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to CLOCK_50
+
+set_location_assignment PIN_M23 -to KEY[0]
+
+set_location_assignment PIN_AB22 -to UART_RXD
+set_location_assignment PIN_AC15 -to UART_TXD
+
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to UART_RXD
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to UART_TXD
+
+set_location_assignment PIN_E21 -to LEDG[0]
+set_location_assignment PIN_E22 -to LEDG[1]
+set_location_assignment PIN_E25 -to LEDG[2]
+set_location_assignment PIN_E24 -to LEDG[3]
+set_location_assignment PIN_H21 -to LEDG[4]
+set_location_assignment PIN_G20 -to LEDG[5]
+set_location_assignment PIN_G22 -to LEDG[6]
+set_location_assignment PIN_G21 -to LEDG[7]
+
+set_instance_assignment -name IO_STANDARD "2.5 V" -to LEDG[0]
+set_instance_assignment -name IO_STANDARD "2.5 V" -to LEDG[1]
+set_instance_assignment -name IO_STANDARD "2.5 V" -to LEDG[2]
+set_instance_assignment -name IO_STANDARD "2.5 V" -to LEDG[3]
+set_instance_assignment -name IO_STANDARD "2.5 V" -to LEDG[4]
+set_instance_assignment -name IO_STANDARD "2.5 V" -to LEDG[5]
+set_instance_assignment -name IO_STANDARD "2.5 V" -to LEDG[6]
+set_instance_assignment -name IO_STANDARD "2.5 V" -to LEDG[7]
+
+# KEY[0] bank voltage depends on JP7; set its I/O standard
+# in Pin Planner to match your physical board jumper.
+set_global_assignment -name LAST_QUARTUS_VERSION "22.1std.0 Lite Edition"
+set_global_assignment -name QIP_FILE program_ram_ip.qip
+set_global_assignment -name PARTITION_NETLIST_TYPE SOURCE -section_id Top
+set_global_assignment -name PARTITION_FITTER_PRESERVATION_LEVEL PLACEMENT_AND_ROUTING -section_id Top
+set_global_assignment -name PARTITION_COLOR 16764057 -section_id Top
+set_instance_assignment -name PARTITION_HIERARCHY root_partition -to | -section_id Top
