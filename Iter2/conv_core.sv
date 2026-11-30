@@ -1,3 +1,6 @@
+// Used the AXI stream protocol.
+// A data transfer happens only when VALID = 1 and READY = 1 on the same clock edge.
+
 module conv_core #(
     parameter int FIFO_DEPTH        = 32,
     parameter int ALMOST_FULL_LEVEL = 20
@@ -67,7 +70,7 @@ module conv_core #(
     assign m_last     = fifo_rd_data[8];
     assign fifo_rd_en = m_valid & m_ready;
 
-    // sim-only safety net: the headroom math should make this impossible
+    // sim-only safety net
     // synthesis translate_off
     always_ff @(posedge clk)
         if (!rst && pe_valid && fifo_full)
