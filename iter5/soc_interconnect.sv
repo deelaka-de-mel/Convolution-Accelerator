@@ -76,6 +76,7 @@ module soc_interconnect (
     logic select_image;
     logic select_result;
     logic selected_result;  //1 when the result ram is selected
+    logic [31:0] read_data_reg;
 
     assign select_image = (mem_addr[31:16] == 16'h0010);
     assign select_result = (mem_addr[31:16] == 16'h0020);
@@ -140,6 +141,18 @@ module soc_interconnect (
             default: next_state = IDLE;
         endcase
     end
+
+    assign image_cpu_en =
+    !rst && (state == IDLE) && mem_valid && select_image;
+
+    assign result_cpu_en =
+        !rst && (state == IDLE) && mem_valid && select_result;
+
+    assign image_cpu_wr_en =
+        image_cpu_en && (|mem_wstrb);
+
+    assign result_cpu_wr_en =
+        result_cpu_en && (|mem_wstrb);
 
 
 endmodule
