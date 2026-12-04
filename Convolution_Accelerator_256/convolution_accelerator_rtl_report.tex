@@ -1,0 +1,722 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=24mm]{geometry}
+\usepackage{amsmath,booktabs,xcolor,listings}
+\lstdefinestyle{rtl}{
+  language=Verilog,
+  morekeywords={logic,always_ff,always_comb},
+  basicstyle=\ttfamily\fontsize{8.3}{9.2}\selectfont,
+  keywordstyle=\color{ink}\bfseries,
+  commentstyle=\color{muted},
+  numbers=left,
+  numberstyle=\scriptsize\color{muted},
+  numbersep=8pt,
+  xleftmargin=2.3em,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  breaklines=true,
+  breakatwhitespace=false
+}
+
+\definecolor{ink}{HTML}{18344A}
+\definecolor{muted}{HTML}{466275}
+\definecolor{panel}{HTML}{EEF4F7}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\setlength{\fboxsep}{7pt}
+\newcommand{\signal}[1]{\texttt{#1}}
+\newcommand{\block}[2]{\colorbox{panel}{\shortstack{\strut\textbf{#1}\\\strut\small #2}}}
+\newcommand{\sources}[1]{\par\medskip{\small\color{muted}\textbf{RTL sources}\quad #1\par}}
+
+\begin{document}
+
+{\color{muted}\large SystemVerilog hardware report\par}
+\vspace{2mm}
+{\color{ink}\Huge\bfseries Convolution Accelerator\par}
+\vspace{3mm}
+{\large Processing element, quantization and output control\par}
+\vspace{3mm}
+{\color{ink}\hrule}
+
+\section{Accelerator core}
+
+The \signal{conv\_accelerator\_core} module connects the computation stages for a programmable $3\times3$ kernel on a single-channel image of unsigned 8-bit pixels. For an input of height $H$ and width $W$, stride-one filtering uses only fully covered windows. The default $256\times256$ input produces a $254\times254$ output with $64{,}516$ pixels in raster order.
+
+\begin{center}
+\small
+\block{Convolution PE}{20-bit sum}
+\(\longrightarrow\)
+\block{Quantizer}{8-bit pixel}
+\(\longrightarrow\)
+\block{Output FIFO}{pixel + frame end}
+\(\longrightarrow\)
+\block{Result writer}{indexed output}
+\end{center}
+
+The core feeds the PE a 72-bit window from the upstream window generator. The nine pixels occupy consecutive 8-bit lanes in row-major order, starting with the top-left pixel in bits $[7:0]$. At each stage boundary, \signal{TVALID} and \signal{TREADY} control the transfer. The \signal{TLAST} flag accompanies the final window through the arithmetic and output stages.
+
+The core supplies nine signed coefficients to the PE and the 5-bit scale setting to the quantizer. The PE samples the coefficients when it accepts a window, and the quantizer samples the shift when it accepts the corresponding sum. A frame uses one kernel and one scale when those inputs remain stable throughout processing.
+
+\subsection{Frame-level signals}
+
+\begin{itemize}
+\setlength{\itemsep}{3pt}
+\item \signal{start} starts a frame when the upstream generator and writer are idle and both image dimensions are between 3 and 1024 inclusive.
+\item \signal{windows\_done} marks the transfer of the last window into the PE. Its result still has to traverse the arithmetic and output stages.
+\item \signal{busy} and \signal{done} come from the result writer. The core combines the upstream and writer error flags into its \signal{error} output.
+\end{itemize}
+
+Appendices A--E reproduce the five SystemVerilog modules discussed in this report. The core listing includes the original boundary wiring so the data and control connections can be traced in context.
+
+\sources{\texttt{rtl/conv\_accelerator\_core.sv}}
+
+\clearpage
+\section{Convolution processing element}
+
+Let $p_{i,j}$ be the input pixel at row $i$, column $j$, and let $k_0,\ldots,k_8$ be the signed 8-bit coefficients in row-major order. The PE produces the accumulator value
+\[
+  A_{y,x}=\sum_{u=0}^{2}\sum_{v=0}^{2}p_{y+u,x+v}\,k_{3u+v}.
+\]
+The PE applies the coefficient order as supplied, which gives the cross-correlation convention. It zero-extends the unsigned pixels and sign-extends the signed coefficients before multiplication. With the instantiated operand widths, one product lies in $[-32{,}640,32{,}385]$ and the full sum lies in $[-293{,}760,291{,}465]$. The signed 20-bit accumulator covers the full range.
+
+\begin{center}
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{@{}llp{0.59\linewidth}@{}}
+\toprule
+\textbf{Stage} & \textbf{Registered width} & \textbf{Operation} \\
+\midrule
+S0 & 17 bits & Multiply all nine pixel--coefficient pairs in parallel. \\
+S1 & 18 bits & Add four adjacent pairs of products and carry product 8 forward. \\
+S2 & 19 bits & Combine the four pair sums into two four-tap sums. Carry product 8 forward. \\
+S3 & 20 bits & Combine the two four-tap sums into an eight-tap sum. Carry product 8 forward. \\
+S4 & 20 bits & Add product 8 to form the final nine-tap sum. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The intermediate stages use explicit sign extension on the products and partial sums. The adder tree spreads eight additions over four registered stages, allowing successive windows to overlap in the PE.
+
+\section{Output quantization}
+
+The two-stage quantizer converts the signed sum to an 8-bit pixel. Its first stage uses the 5-bit setting \signal{quant\_shift} to round $A/2^s$ to the nearest integer, with ties away from zero. For $1\leq s\leq20$, it adds $2^{s-1}$ to the widened magnitude, shifts right by $s$, and restores the sign. At $s=0$ the sum passes through unchanged. Shifts greater than 20 produce zero. The second stage clamps the rounded value $R$ to $Q=\min(255,\max(0,R))$.
+
+For example, with $s=1$ the sums $5$, $-5$ and $511$ round to $3$, $-3$ and $256$. They become output pixels $3$, $0$ and $255$ after saturation.
+
+\sources{\texttt{rtl/conv\_pe.sv}, \texttt{rtl/quantizer.sv}}
+
+\clearpage
+\section{Synchronous output FIFO}
+
+The \signal{sync\_fifo} instance queues quantized pixels before they reach the writer. The core defaults to 32 entries, each holding an 8-bit pixel and its \signal{TLAST} flag. A read advances the read pointer and a write advances the write pointer. Occupancy increases on a write alone, decreases on a read alone and stays constant when both occur together. The FIFO accepts a write while full if the same edge also removes its head, allowing consecutive transfers without a bubble at the full boundary.
+
+A stream beat transfers on a rising clock edge when \signal{TVALID} and \signal{TREADY} are both high. Each PE or quantizer stage accepts data when its slot is empty or the next stage can accept the current value. A blocked valid stage holds its payload and \signal{TLAST}. Sustained output congestion can therefore propagate back to the window source.
+
+The arithmetic path has seven registered stages. The PE captures the input window in the first stage and the quantizer presents the output pixel after six further clock edges in an unstalled pipeline. Both blocks sustain one result per clock when valid inputs and downstream readiness are continuous. Frame startup and row boundaries introduce gaps in the valid-window stream.
+
+\section{Result writer}
+
+On an idle \signal{start}, \signal{result\_writer} clears the count and asserts \signal{busy}. It accepts one pixel per clock while busy if valid data is available. Each accepted beat emits a write strobe and uses the current count as its index, giving a dense output sequence from 0 to $64{,}515$ for the default frame.
+
+The writer expects \signal{TLAST} exactly when the count reaches \signal{FRAME\_PIXELS}$-1$. An early or missing flag latches \signal{error}. Completion is count-based, so an early flag does not end the frame and a missing final flag still allows \signal{done} to assert with \signal{error}. The final accepted beat clears \signal{busy}.
+\section{Verification in the repository}
+
+The self-checking smoke test supplies a $5\times5$ image containing values 1 through 25 in raster order, sets every coefficient to one and uses a quantization shift of zero. It waits for completion, checks the error flag, and compares every output pixel against the expected $3\times3$ result. The first window sums to 63, and the full expected output is
+\[
+  \begin{bmatrix}
+    63 & 72 & 81 \\
+    108 & 117 & 126 \\
+    153 & 162 & 171
+  \end{bmatrix}.
+\]
+This case exercises valid-window traversal, frame completion and positive sums within the output range. The numeric ranges, rounding examples and throughput above are derived from the RTL.
+
+\sources{\texttt{rtl/sync\_fifo.sv}, \texttt{rtl/result\_writer.sv}, \texttt{tb/tb\_conv\_smoke.sv}}
+
+\clearpage
+\section{Post-fit FPGA resource use}
+
+The figures below come from the saved Quartus Prime Lite 22.1 Fitter report for revision \signal{de2\_115}, fitted on 22 November 2026. The target is the Cyclone IV E \signal{EP4CE115F29C7}, with \signal{soc\_top} as the top level. The counts for each module refer to its instance in that fit.
+
+\begin{center}
+\small
+\renewcommand{\arraystretch}{1.22}
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+\textbf{Entity} & \textbf{LEs} & \textbf{LUTs} & \textbf{Registers} & \textbf{RAM bits} & \textbf{M9Ks} & \textbf{DSP 9$\times$9} \\
+\midrule
+\signal{conv\_pe} & 372 & 219 & 364 & 0 & 0 & 9 \\
+\signal{quantizer} & 253 & 253 & 33 & 0 & 0 & 0 \\
+\signal{sync\_fifo} & 49 & 42 & 36 & 288 & 1 & 0 \\
+\signal{result\_writer} & 47 & 47 & 19 & 0 & 0 & 0 \\
+\midrule
+Four modules above & 721 & 561 & 452 & 288 & 1 & 9 \\
+\signal{conv\_accelerator\_core} & 1,335 & 1,117 & 840 & 1,054,128 & 134 & 9 \\
+\signal{soc\_top} & 3,204 & 2,906 & 1,548 & 1,580,464 & 200 & 9 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The LUT column sums Quartus's LUT-only logic cells and cells with both a LUT and a register. LEs are the total occupied logic elements. Registers are the Fitter's dedicated logic register counts. The core and system rows include their descendants, so adding those rows to the individual module counts would double-count resources. Quartus attributes zero LEs and zero dedicated logic registers directly to the core wrapper.
+
+\subsection{Datapath mapping}
+
+The PE accounts for all nine signed embedded multipliers in the fit. Quartus reports nine occupied physical multiplier blocks and nine $9\times9$ elements, with zero $18\times18$ elements. The quantizer uses 253 LUTs for operations including magnitude conversion, rounding, variable shifting and clamping. The FIFO maps its 32 entries of nine bits each to one M9K. The writer uses 19 registers and 47 LUTs for the result count and frame control.
+
+\subsection{Whole-system device utilization}
+
+The full design uses 3,204 of 114,480 LEs, 200 of 432 M9Ks and 9 of 532 embedded 9-bit multiplier elements. It also uses 12 of 529 I/O pins, one global clock and zero PLLs. Quartus reports 1,580,464 logical block-memory bits in use and 1,843,200 physical bits allocated to those memories out of the device's 3,981,312 available bits.
+
+\medskip
+{\small\color{muted}\textbf{Quartus sources}\quad \texttt{de2\_115.fit.rpt}, \texttt{de2\_115.fit.summary}\par}
+
+\clearpage
+\section{Post-fit static timing analysis}
+
+The saved TimeQuest run constrains \signal{CLOCK\_50} to a 20.000\,ns period (50\,MHz). The table reports whole-design worst slack by model. TNS is zero for every setup, hold and minimum pulse-width check shown. Fast-model $F_{\max}$ is absent from the saved summary.
+
+\begin{center}
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+\textbf{Model at 1.2\,V} & \textbf{Setup (ns)} & \textbf{Hold (ns)} &
+\textbf{Pulse width (ns)} & $F_{\max}$ \textbf{(MHz)} \\
+\midrule
+Slow, $85\,^\circ$C & 6.694 & 0.335 & 9.419 & 75.15 \\
+Slow, $0\,^\circ$C & 7.679 & 0.339 & 9.443 & 81.16 \\
+Fast, $0\,^\circ$C & 13.109 & 0.134 & 9.199 & --- \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The constrained clock passes these checks at 50\,MHz. The worst system setup path lies outside the accelerator hierarchy. The worst hold path is inside the core's upstream window queue. TimeQuest also lists unconstrained external I/O paths, so these results describe the constrained clock domain.
+
+\subsection{Timing by module in the fitted system}
+
+For the four leaf modules, the table gives the lowest slack among saved paths with a launch or capture endpoint in that module. For the core, both endpoints must be inside the core hierarchy. TimeQuest archives 100 setup and 100 hold paths per model. A dash means no matching path was saved for that check. These samples do not establish standalone module $F_{\max}$.
+
+\begin{center}
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{@{}lrrp{0.40\linewidth}@{}}
+\toprule
+\textbf{Entity} & \textbf{Setup (ns)} & \textbf{Hold (ns)} & \textbf{Path evidence} \\
+\midrule
+\signal{conv\_pe} & 6.852 & 0.354 & Sum into quantizer, PE valid feedback \\
+\signal{quantizer} & 6.852 & 0.143 & PE sum input, last flag into FIFO \\
+\signal{sync\_fifo} & --- & 0.143 & Last flag from quantizer into FIFO \\
+\signal{result\_writer} & --- & 0.180 & Writer completion feedback \\
+\signal{conv\_accelerator\_core} & 6.852 & 0.134 & PE into quantizer, upstream window queue \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The least-slack setup path wholly inside the core goes from \signal{sum\_s4[0]} to \signal{rounded\_s0[19]} at the slow $85\,^\circ$C model. Its 13.088\,ns data delay ends at the first quantizer register, where magnitude conversion, rounding and shifting share one stage. The FIFO's pointer and occupancy logic and the writer's count and frame-end comparison give their RTL timing context where setup samples are unavailable.
+
+\medskip
+{\small\color{muted}\textbf{Quartus sources}\quad \texttt{de2\_115.sta.rpt}, \texttt{de2\_115.sta.summary}, \texttt{board/de2\_115.sdc}\par}
+
+\clearpage
+\appendix
+\section{Convolution processing element}
+\noindent\texttt{rtl/conv\_pe.sv}\par
+\begin{lstlisting}[style=rtl]
+// Five-stage, fully stallable 3x3 convolution PE.
+// AXI-Stream transfer occurs only when TVALID && TREADY.
+module conv_pe #(
+    parameter int PIXEL_W = 8,
+    parameter int WEIGHT_W = 8,
+    parameter int RESULT_W = 20
+) (
+    input  logic clk,
+    input  logic rst, // synchronous, active-high
+
+    input  logic [9*PIXEL_W-1:0] s_axis_tdata,
+    input  logic                 s_axis_tvalid,
+    output logic                 s_axis_tready,
+    input  logic                 s_axis_tlast,
+
+    output logic signed [RESULT_W-1:0] m_axis_tdata,
+    output logic                      m_axis_tvalid,
+    input  logic                      m_axis_tready,
+    output logic                      m_axis_tlast,
+
+    input  logic signed [WEIGHT_W-1:0] weights [0:8]
+);
+    // Product range for unsigned 8-bit pixels and signed 8-bit weights
+    // fits in 16 bits. 17-bit intermediates make expression sizing explicit.
+    logic signed [16:0] prod_s0 [0:8];
+    logic signed [17:0] sum_s1  [0:4];
+    logic signed [18:0] sum_s2  [0:2];
+    logic signed [19:0] sum_s3  [0:1];
+    logic signed [19:0] sum_s4;
+
+    logic v0, v1, v2, v3, v4;
+    logic l0, l1, l2, l3, l4;
+    logic r0, r1, r2, r3, r4;
+
+    // Backpressure propagates from the output toward the input.
+    always_comb begin
+        r4 = !v4 || m_axis_tready;
+        r3 = !v3 || r4;
+        r2 = !v2 || r3;
+        r1 = !v1 || r2;
+        r0 = !v0 || r1;
+        s_axis_tready = r0;
+    end
+
+    assign m_axis_tvalid = v4;
+    assign m_axis_tdata  = sum_s4;
+    assign m_axis_tlast  = l4;
+
+    integer i;
+    always_ff @(posedge clk) begin
+        if (rst) begin
+            v0 <= 1'b0; v1 <= 1'b0; v2 <= 1'b0;
+            v3 <= 1'b0; v4 <= 1'b0;
+            l0 <= 1'b0; l1 <= 1'b0; l2 <= 1'b0;
+            l3 <= 1'b0; l4 <= 1'b0;
+            for (i = 0; i < 9; i = i + 1) prod_s0[i] <= '0;
+            for (i = 0; i < 5; i = i + 1) sum_s1[i] <= '0;
+            for (i = 0; i < 3; i = i + 1) sum_s2[i] <= '0;
+            for (i = 0; i < 2; i = i + 1) sum_s3[i] <= '0;
+            sum_s4 <= '0;
+        end else begin
+            if (r0) begin
+                v0 <= s_axis_tvalid;
+                if (s_axis_tvalid) begin
+                    l0 <= s_axis_tlast;
+                    for (i = 0; i < 9; i = i + 1)
+                        prod_s0[i] <= $signed({8'b0, 1'b0, s_axis_tdata[i*PIXEL_W +: PIXEL_W]}) *
+                                      $signed({{9{weights[i][WEIGHT_W-1]}}, weights[i]});
+                end
+            end
+
+            if (r1) begin
+                v1 <= v0;
+                if (v0) begin
+                    l1 <= l0;
+                    sum_s1[0] <= {prod_s0[0][16], prod_s0[0]} + {prod_s0[1][16], prod_s0[1]};
+                    sum_s1[1] <= {prod_s0[2][16], prod_s0[2]} + {prod_s0[3][16], prod_s0[3]};
+                    sum_s1[2] <= {prod_s0[4][16], prod_s0[4]} + {prod_s0[5][16], prod_s0[5]};
+                    sum_s1[3] <= {prod_s0[6][16], prod_s0[6]} + {prod_s0[7][16], prod_s0[7]};
+                    sum_s1[4] <= {{1{prod_s0[8][16]}}, prod_s0[8]};
+                end
+            end
+
+            if (r2) begin
+                v2 <= v1;
+                if (v1) begin
+                    l2 <= l1;
+                    sum_s2[0] <= {sum_s1[0][17], sum_s1[0]} + {sum_s1[1][17], sum_s1[1]};
+                    sum_s2[1] <= {sum_s1[2][17], sum_s1[2]} + {sum_s1[3][17], sum_s1[3]};
+                    sum_s2[2] <= {{1{sum_s1[4][17]}}, sum_s1[4]};
+                end
+            end
+
+            if (r3) begin
+                v3 <= v2;
+                if (v2) begin
+                    l3 <= l2;
+                    sum_s3[0] <= {sum_s2[0][18], sum_s2[0]} + {sum_s2[1][18], sum_s2[1]};
+                    sum_s3[1] <= {{1{sum_s2[2][18]}}, sum_s2[2]};
+                end
+            end
+
+            if (r4) begin
+                v4 <= v3;
+                if (v3) begin
+                    l4 <= l3;
+                    sum_s4 <= sum_s3[0] + sum_s3[1];
+                end
+            end
+        end
+    end
+endmodule
+\end{lstlisting}
+\section{Quantizer}
+\noindent\texttt{rtl/quantizer.sv}\par
+\begin{lstlisting}[style=rtl]
+// Two-stage elastic quantizer: symmetric round-to-nearest (ties away from zero),
+// arithmetic right shift, then clamp to unsigned 8-bit pixel range [0,255].
+module quantizer #(
+    parameter int IN_W  = 20,
+    parameter int OUT_W = 8
+) (
+    input  logic clk,
+    input  logic rst,
+
+    input  logic signed [IN_W-1:0] s_axis_tdata,
+    input  logic                   s_axis_tvalid,
+    output logic                   s_axis_tready,
+    input  logic                   s_axis_tlast,
+
+    output logic [OUT_W-1:0] m_axis_tdata,
+    output logic             m_axis_tvalid,
+    input  logic             m_axis_tready,
+    output logic             m_axis_tlast,
+
+    input  logic [4:0] quant_shift
+);
+    logic signed [IN_W:0] rounded_s0;
+    logic [OUT_W-1:0] data_s1;
+    logic v0, v1, l0, l1;
+    logic r0, r1;
+
+    function automatic logic signed [IN_W:0] round_shift(
+        input logic signed [IN_W-1:0] x,
+        input logic [4:0] sh
+    );
+        logic [IN_W:0] magnitude;
+        logic [IN_W:0] half;
+        logic [IN_W:0] rounded_magnitude;
+        begin
+            if (sh == 0) begin
+                round_shift = {x[IN_W-1], x};
+            end else if (sh > IN_W) begin
+                round_shift = '0;
+            end else begin
+                magnitude = x[IN_W-1] ? $unsigned(-$signed({x[IN_W-1],x})) : $unsigned({1'b0,x});
+                half = '0;
+                half = ({{IN_W{1'b0}},1'b1} << (sh-1));
+                rounded_magnitude = (magnitude + half) >> sh;
+                if (x[IN_W-1])
+                    round_shift = -$signed(rounded_magnitude);
+                else
+                    round_shift = $signed(rounded_magnitude);
+            end
+        end
+    endfunction
+
+    always_comb begin
+        r1 = !v1 || m_axis_tready;
+        r0 = !v0 || r1;
+        s_axis_tready = r0;
+    end
+
+    assign m_axis_tvalid = v1;
+    assign m_axis_tdata  = data_s1;
+    assign m_axis_tlast  = l1;
+
+    always_ff @(posedge clk) begin
+        if (rst) begin
+            v0 <= 1'b0;
+            v1 <= 1'b0;
+            l0 <= 1'b0;
+            l1 <= 1'b0;
+            rounded_s0 <= '0;
+            data_s1 <= '0;
+        end else begin
+            if (r0) begin
+                v0 <= s_axis_tvalid;
+                if (s_axis_tvalid) begin
+                    rounded_s0 <= round_shift(s_axis_tdata, quant_shift);
+                    l0 <= s_axis_tlast;
+                end
+            end
+
+            if (r1) begin
+                v1 <= v0;
+                if (v0) begin
+                    l1 <= l0;
+                    if (rounded_s0 < 0)
+                        data_s1 <= '0;
+                    else if ($unsigned(rounded_s0) > ((1 << OUT_W)-1))
+                        data_s1 <= {OUT_W{1'b1}};
+                    else
+                        data_s1 <= rounded_s0[OUT_W-1:0];
+                end
+            end
+        end
+    end
+endmodule
+\end{lstlisting}
+\clearpage
+\section{Synchronous FIFO}
+\noindent\texttt{rtl/sync\_fifo.sv}\par
+\begin{lstlisting}[style=rtl]
+// AXI-Stream FIFO. TDATA and TLAST are stored together.
+// DEPTH must be a power of two and at least 2.
+module sync_fifo #(
+    parameter int DATA_WIDTH = 8,
+    parameter int DEPTH = 32,
+    parameter int ADDR_W = $clog2(DEPTH)
+) (
+    input logic clk,
+    input logic rst,
+
+    input  logic [DATA_WIDTH-1:0] s_axis_tdata,
+    input  logic                  s_axis_tvalid,
+    output logic                  s_axis_tready,
+    input  logic                  s_axis_tlast,
+
+    output logic [DATA_WIDTH-1:0] m_axis_tdata,
+    output logic                  m_axis_tvalid,
+    input  logic                  m_axis_tready,
+    output logic                  m_axis_tlast,
+
+    output logic [ADDR_W:0] occupancy,
+    output logic full,
+    output logic empty
+);
+    logic [DATA_WIDTH:0] mem [0:DEPTH-1];
+    logic [ADDR_W-1:0] wr_ptr, rd_ptr;
+    logic do_write, do_read;
+
+    assign full  = (occupancy == DEPTH);
+    assign empty = (occupancy == 0);
+    // Permit a write on a full FIFO if a read is occurring on the same edge.
+    assign m_axis_tvalid = !empty;
+    assign {m_axis_tlast, m_axis_tdata} = mem[rd_ptr];
+    assign s_axis_tready = !full || (m_axis_tvalid && m_axis_tready);
+    assign do_write = s_axis_tvalid && s_axis_tready;
+    assign do_read  = m_axis_tvalid && m_axis_tready;
+
+    always_ff @(posedge clk) begin
+        if (rst) begin
+            wr_ptr <= '0;
+            rd_ptr <= '0;
+            occupancy <= '0;
+        end else begin
+            if (do_write) begin
+                mem[wr_ptr] <= {s_axis_tlast, s_axis_tdata};
+                wr_ptr <= wr_ptr + 1'b1;
+            end
+            if (do_read)
+                rd_ptr <= rd_ptr + 1'b1;
+
+            case ({do_write, do_read})
+                2'b10: occupancy <= occupancy + 1'b1;
+                2'b01: occupancy <= occupancy - 1'b1;
+                default: occupancy <= occupancy;
+            endcase
+        end
+    end
+endmodule
+\end{lstlisting}
+\clearpage
+\section{Result writer}
+\noindent\texttt{rtl/result\_writer.sv}\par
+\begin{lstlisting}[style=rtl]
+// AXI-Stream to output-RAM writer.
+// ram_wr_en is combinationally equal to the accepted stream beat, so the RAM
+// commits the final write on the same edge on which done becomes visible.
+module result_writer #(
+    parameter int FRAME_PIXELS = 64516,
+    parameter int ADDR_WIDTH = 16,
+    parameter int COUNT_W = $clog2(FRAME_PIXELS+1)
+) (
+    input logic clk,
+    input logic rst,
+    input logic start,
+
+    input  logic [7:0] s_axis_tdata,
+    input  logic       s_axis_tvalid,
+    output logic       s_axis_tready,
+    input  logic       s_axis_tlast,
+
+    output logic                  ram_wr_en,
+    output logic [ADDR_WIDTH-1:0] ram_addr,
+    output logic [7:0]            ram_wdata,
+
+    output logic busy,
+    output logic done,
+    output logic error
+);
+    logic [COUNT_W-1:0] wr_count;
+    logic accept;
+
+    assign s_axis_tready = busy && (wr_count < FRAME_PIXELS);
+    assign accept = s_axis_tvalid && s_axis_tready;
+
+    assign ram_wr_en = accept;
+    assign ram_addr  = wr_count;
+    assign ram_wdata = s_axis_tdata;
+
+    always_ff @(posedge clk) begin
+        if (rst) begin
+            wr_count <= '0;
+            busy <= 1'b0;
+            done <= 1'b0;
+            error <= 1'b0;
+        end else begin
+            if (start && !busy) begin
+                wr_count <= '0;
+                busy <= 1'b1;
+                done <= 1'b0;
+                error <= 1'b0;
+            end
+
+            if (accept) begin
+                if (s_axis_tlast != (wr_count == FRAME_PIXELS-1))
+                    error <= 1'b1;
+
+                if (wr_count == FRAME_PIXELS-1) begin
+                    if (!s_axis_tlast)
+                        error <= 1'b1;
+                    busy <= 1'b0;
+                    done <= 1'b1;
+                end else begin
+                    if (s_axis_tlast)
+                        error <= 1'b1;
+                    wr_count <= wr_count + 1'b1;
+                end
+            end
+        end
+    end
+endmodule
+\end{lstlisting}
+\clearpage
+\section{Accelerator core}
+\noindent\texttt{rtl/conv\_accelerator\_core.sv}\par
+\begin{lstlisting}[style=rtl]
+// Datapath integration wrapper for the seven standalone modules.
+// This is not a PicoRV32 bus interconnect or memory-mapped register block.
+module conv_accelerator_core #(
+    parameter int IMAGE_WIDTH  = 256,
+    parameter int IMAGE_HEIGHT = 256,
+    parameter int RAM_WORDS    = 16384,
+    parameter int FIFO_DEPTH   = 32,
+    parameter int IMAGE_ADDR_W = $clog2(IMAGE_WIDTH*IMAGE_HEIGHT),
+    parameter int FRAME_PIXELS = (IMAGE_WIDTH-2)*(IMAGE_HEIGHT-2)
+) (
+    input logic clk,
+    input logic rst,
+    input logic start,
+
+    input logic signed [7:0] weights [0:8],
+    input logic [4:0] quant_shift,
+
+    // CPU port to input image RAM. cpu_addr is a 32-bit word index.
+    input  logic        image_cpu_en,
+    input  logic        image_cpu_wr_en,
+    input  logic [3:0]  image_cpu_wstrb,
+    input  logic [$clog2(RAM_WORDS)-1:0] image_cpu_addr,
+    input  logic [31:0] image_cpu_wdata,
+    output logic [31:0] image_cpu_rdata,
+    output logic        image_cpu_rvalid,
+
+    // CPU port to output image RAM. cpu_addr is a 32-bit word index.
+    input  logic        result_cpu_en,
+    input  logic        result_cpu_wr_en,
+    input  logic [3:0]  result_cpu_wstrb,
+    input  logic [$clog2(RAM_WORDS)-1:0] result_cpu_addr,
+    input  logic [31:0] result_cpu_wdata,
+    output logic [31:0] result_cpu_rdata,
+    output logic        result_cpu_rvalid,
+
+    output logic busy,
+    output logic done,
+    output logic error,
+    output logic windows_done
+);
+    logic image_rd_en;
+    logic [IMAGE_ADDR_W-1:0] image_rd_addr;
+    logic [7:0] image_rd_data;
+    logic image_rd_valid;
+
+    logic [71:0] win_data;
+    logic win_valid, win_ready, win_last;
+    logic win_error;
+
+    logic signed [19:0] pe_data;
+    logic pe_valid, pe_ready, pe_last;
+
+    logic [7:0] quant_data;
+    logic quant_valid, quant_ready, quant_last;
+
+    logic [7:0] fifo_data;
+    logic fifo_valid, fifo_ready, fifo_last;
+    logic fifo_full, fifo_empty;
+    logic [$clog2(FIFO_DEPTH):0] fifo_occupancy;
+
+    logic ram_wr_en;
+    logic [IMAGE_ADDR_W-1:0] ram_wr_addr;
+    logic [7:0] ram_wr_data;
+    logic writer_busy, writer_done, writer_error;
+
+    image_ram #(
+        .WORDS(RAM_WORDS),
+        .CPU_ADDR_W($clog2(RAM_WORDS)),
+        .ACCEL_ADDR_W(IMAGE_ADDR_W)
+    ) u_image_ram (
+        .clk(clk), .rst(rst),
+        .cpu_en(image_cpu_en), .cpu_wr_en(image_cpu_wr_en),
+        .cpu_wstrb(image_cpu_wstrb), .cpu_addr(image_cpu_addr),
+        .cpu_wdata(image_cpu_wdata), .cpu_rdata(image_cpu_rdata),
+        .cpu_rvalid(image_cpu_rvalid),
+        .accel_rd_en(image_rd_en), .accel_addr(image_rd_addr),
+        .accel_rdata(image_rd_data), .accel_rvalid(image_rd_valid)
+    );
+
+    window_generator #(
+        .IMAGE_WIDTH(IMAGE_WIDTH), .IMAGE_HEIGHT(IMAGE_HEIGHT),
+        .DATA_WIDTH(8), .ADDR_WIDTH(IMAGE_ADDR_W), .FIFO_DEPTH(16)
+    ) u_window_generator (
+        .clk(clk), .rst(rst), .start(start),
+        .image_rd_en(image_rd_en), .image_addr(image_rd_addr),
+        .image_data(image_rd_data), .image_rd_valid(image_rd_valid),
+        .m_axis_tdata(win_data), .m_axis_tvalid(win_valid),
+        .m_axis_tready(win_ready), .m_axis_tlast(win_last),
+        .done(windows_done), .error(win_error)
+    );
+
+    conv_pe u_conv_pe (
+        .clk(clk), .rst(rst),
+        .s_axis_tdata(win_data), .s_axis_tvalid(win_valid),
+        .s_axis_tready(win_ready), .s_axis_tlast(win_last),
+        .m_axis_tdata(pe_data), .m_axis_tvalid(pe_valid),
+        .m_axis_tready(pe_ready), .m_axis_tlast(pe_last),
+        .weights(weights)
+    );
+
+    quantizer u_quantizer (
+        .clk(clk), .rst(rst),
+        .s_axis_tdata(pe_data), .s_axis_tvalid(pe_valid),
+        .s_axis_tready(pe_ready), .s_axis_tlast(pe_last),
+        .m_axis_tdata(quant_data), .m_axis_tvalid(quant_valid),
+        .m_axis_tready(quant_ready), .m_axis_tlast(quant_last),
+        .quant_shift(quant_shift)
+    );
+
+    sync_fifo #(.DATA_WIDTH(8), .DEPTH(FIFO_DEPTH)) u_result_fifo (
+        .clk(clk), .rst(rst),
+        .s_axis_tdata(quant_data), .s_axis_tvalid(quant_valid),
+        .s_axis_tready(quant_ready), .s_axis_tlast(quant_last),
+        .m_axis_tdata(fifo_data), .m_axis_tvalid(fifo_valid),
+        .m_axis_tready(fifo_ready), .m_axis_tlast(fifo_last),
+        .occupancy(fifo_occupancy), .full(fifo_full), .empty(fifo_empty)
+    );
+
+    result_writer #(
+        .FRAME_PIXELS(FRAME_PIXELS), .ADDR_WIDTH(IMAGE_ADDR_W)
+    ) u_result_writer (
+        .clk(clk), .rst(rst), .start(start && (IMAGE_WIDTH >= 3) && (IMAGE_HEIGHT >= 3) &&
+              (IMAGE_WIDTH <= 1024) && (IMAGE_HEIGHT <= 1024)),
+        .s_axis_tdata(fifo_data), .s_axis_tvalid(fifo_valid),
+        .s_axis_tready(fifo_ready), .s_axis_tlast(fifo_last),
+        .ram_wr_en(ram_wr_en), .ram_addr(ram_wr_addr), .ram_wdata(ram_wr_data),
+        .busy(writer_busy), .done(writer_done), .error(writer_error)
+    );
+
+    result_ram #(
+        .WORDS(RAM_WORDS), .CPU_ADDR_W($clog2(RAM_WORDS)), .ACCEL_ADDR_W(IMAGE_ADDR_W)
+    ) u_result_ram (
+        .clk(clk), .rst(rst),
+        .cpu_en(result_cpu_en), .cpu_wr_en(result_cpu_wr_en),
+        .cpu_wstrb(result_cpu_wstrb), .cpu_addr(result_cpu_addr),
+        .cpu_wdata(result_cpu_wdata), .cpu_rdata(result_cpu_rdata),
+        .cpu_rvalid(result_cpu_rvalid),
+        .accel_wr_en(ram_wr_en), .accel_wr_addr(ram_wr_addr),
+        .accel_wdata(ram_wr_data)
+    );
+
+    assign busy = writer_busy;
+    assign done = writer_done;
+    assign error = win_error | writer_error;
+endmodule
+\end{lstlisting}
+
+\end{document}
