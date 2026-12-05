@@ -9,13 +9,12 @@ import argparse
 import time
 from pathlib import Path
 
-WIDTH = 256
-HEIGHT = 256
+WIDTH = 512
+HEIGHT = 512
 IMAGE_BYTES = WIDTH * HEIGHT
 RESULT_WIDTH = WIDTH - 2
 RESULT_HEIGHT = HEIGHT - 2
 RESULT_BYTES = RESULT_WIDTH * RESULT_HEIGHT
-
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

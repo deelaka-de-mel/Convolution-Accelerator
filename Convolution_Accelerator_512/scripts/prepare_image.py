@@ -2,8 +2,8 @@ from pathlib import Path
 from PIL import Image
 import argparse
 
-IMAGE_WIDTH = 256
-IMAGE_HEIGHT = 256
+IMAGE_WIDTH = 512
+IMAGE_HEIGHT = 512
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -34,7 +34,7 @@ def prepare_image(input_path):
     pixel_data = image.tobytes()
     binary_path.write_bytes(pixel_data)
 
-    assert len(pixel_data) == 65536
+    assert len(pixel_data) == 262144
 
     print("Image prepared successfully!")
     print(f"Dimensions: {IMAGE_WIDTH} x {IMAGE_HEIGHT}")

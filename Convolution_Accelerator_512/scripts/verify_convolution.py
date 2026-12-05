@@ -12,7 +12,7 @@ symmetric rounding to nearest, ties away from zero, followed by clamping.
 import argparse
 from pathlib import Path
 
-WIDTH = HEIGHT = 256
+WIDTH = HEIGHT = 512
 OUTPUT_WIDTH = WIDTH - 2
 OUTPUT_HEIGHT = HEIGHT - 2
 

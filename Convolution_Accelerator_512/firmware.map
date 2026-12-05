@@ -13,52 +13,52 @@ Linker script and memory map
 
 .text           0x00000000      0x158
  *(.text.start)
- .text.start    0x00000000       0x34 /tmp/ccCx5ZlA.o
+ .text.start    0x00000000       0x34 /tmp/ccx3dfbj.o
                 0x00000000                _start
  *(.text*)
- .text          0x00000034        0x0 /tmp/ccCx5ZlA.o
- .text          0x00000034        0x0 /tmp/ccMLoEY1.o
- .text.startup  0x00000034      0x124 /tmp/ccMLoEY1.o
+ .text          0x00000034        0x0 /tmp/ccx3dfbj.o
+ .text          0x00000034        0x0 /tmp/cc7BHO4s.o
+ .text.startup  0x00000034      0x124 /tmp/cc7BHO4s.o
                 0x00000034                main
  *(.rodata*)
 
 .rela.dyn       0x00000158        0x0
  .rela.text.start
-                0x00000158        0x0 /tmp/ccCx5ZlA.o
+                0x00000158        0x0 /tmp/ccx3dfbj.o
 
 .data           0x00000158        0x0
  *(.sdata*)
  *(.data*)
- .data          0x00000158        0x0 /tmp/ccCx5ZlA.o
- .data          0x00000158        0x0 /tmp/ccMLoEY1.o
+ .data          0x00000158        0x0 /tmp/ccx3dfbj.o
+ .data          0x00000158        0x0 /tmp/cc7BHO4s.o
 
 .bss            0x00000158        0x0
                 0x00000158                        __bss_start = .
  *(.sbss*)
  *(.bss*)
- .bss           0x00000158        0x0 /tmp/ccCx5ZlA.o
- .bss           0x00000158        0x0 /tmp/ccMLoEY1.o
+ .bss           0x00000158        0x0 /tmp/ccx3dfbj.o
+ .bss           0x00000158        0x0 /tmp/cc7BHO4s.o
  *(COMMON)
                 0x00000158                        . = ALIGN (0x4)
                 0x00000158                        __bss_end = .
                 0x00010000                        __stack_top = (ORIGIN (ram) + LENGTH (ram))
                 0x00000001                        ASSERT ((__bss_end <= (__stack_top - 0x1000)), Firmware exceeds RAM/stack budget)
-LOAD /tmp/ccCx5ZlA.o
-LOAD /tmp/ccMLoEY1.o
+LOAD /tmp/ccx3dfbj.o
+LOAD /tmp/cc7BHO4s.o
 OUTPUT(firmware.elf elf32-littleriscv)
 
 .riscv.attributes
                 0x00000000       0x1c
  .riscv.attributes
-                0x00000000       0x1a /tmp/ccCx5ZlA.o
+                0x00000000       0x1a /tmp/ccx3dfbj.o
  .riscv.attributes
-                0x0000001a       0x1c /tmp/ccMLoEY1.o
+                0x0000001a       0x1c /tmp/cc7BHO4s.o
 
 .comment        0x00000000       0x18
- .comment       0x00000000       0x18 /tmp/ccMLoEY1.o
+ .comment       0x00000000       0x18 /tmp/cc7BHO4s.o
                                  0x19 (size before relaxing)
 
 .note.GNU-stack
                 0x00000000        0x0
  .note.GNU-stack
-                0x00000000        0x0 /tmp/ccMLoEY1.o
+                0x00000000        0x0 /tmp/cc7BHO4s.o
