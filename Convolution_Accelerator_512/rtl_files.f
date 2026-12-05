@@ -1,0 +1,16 @@
+rtl/accelerator_regs.sv
+rtl/program_ram.sv
+rtl/soc_interconnect.sv
+rtl/uart_tx.sv
+rtl/uart_rx.sv
+rtl/uart_mmio.sv
+rtl/image_ram.sv
+rtl/window_generator.sv
+rtl/conv_pe.sv
+rtl/quantizer.sv
+rtl/sync_fifo.sv
+rtl/result_writer.sv
+rtl/conv_accelerator_core.sv
+rtl/soc_top.sv
+rtl/picorv32.v
+rtl/image_ram_ip.v

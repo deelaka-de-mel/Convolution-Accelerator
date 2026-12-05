@@ -1,0 +1,44 @@
+
+State Machine - |soc_top|conv_accelerator_core:u_accelerator|window_generator:u_window_generator|state
+Name state.FINISHED state.DRAIN state.RUN state.IDLE 
+state.IDLE 0 0 0 0 
+state.RUN 0 0 1 1 
+state.DRAIN 0 1 0 1 
+state.FINISHED 1 0 0 1 
+
+State Machine - |soc_top|uart_mmio:u_uart|uart_rx:u_rx|state
+Name state.RX_STOP state.RX_BITS state.RX_START state.RX_IDLE 
+state.RX_IDLE 0 0 0 0 
+state.RX_START 0 0 1 1 
+state.RX_BITS 0 1 0 1 
+state.RX_STOP 1 0 0 1 
+
+State Machine - |soc_top|soc_interconnect:u_bus|saved_source
+Name saved_source.SRC_PROGRAM saved_source.SRC_RESULT saved_source.SRC_IMAGE 
+saved_source.SRC_PROGRAM 0 0 0 
+saved_source.SRC_IMAGE 1 0 1 
+saved_source.SRC_RESULT 1 1 0 
+
+State Machine - |soc_top|soc_interconnect:u_bus|state
+Name state.RESPOND state.WAIT_WRITE state.WAIT_READ state.IDLE 
+state.IDLE 0 0 0 0 
+state.WAIT_READ 0 0 1 1 
+state.WAIT_WRITE 0 1 0 1 
+state.RESPOND 1 0 0 1 
+
+State Machine - |soc_top|picorv32:u_cpu|mem_wordsize
+Name mem_wordsize.00 mem_wordsize.10 mem_wordsize.01 
+mem_wordsize.00 0 0 0 
+mem_wordsize.01 1 0 1 
+mem_wordsize.10 1 1 0 
+
+State Machine - |soc_top|picorv32:u_cpu|cpu_state
+Name cpu_state.cpu_state_trap cpu_state.cpu_state_fetch cpu_state.cpu_state_ld_rs1 cpu_state.cpu_state_ld_rs2 cpu_state.cpu_state_exec cpu_state.cpu_state_shift cpu_state.cpu_state_stmem cpu_state.cpu_state_ldmem 
+cpu_state.cpu_state_trap 0 0 0 0 0 0 0 0 
+cpu_state.cpu_state_stmem 1 0 0 0 0 0 1 0 
+cpu_state.cpu_state_shift 1 0 0 0 0 1 0 0 
+cpu_state.cpu_state_exec 1 0 0 0 1 0 0 0 
+cpu_state.cpu_state_ld_rs2 1 0 0 1 0 0 0 0 
+cpu_state.cpu_state_ld_rs1 1 0 1 0 0 0 0 0 
+cpu_state.cpu_state_fetch 1 1 0 0 0 0 0 0 
+cpu_state.cpu_state_ldmem 1 0 0 0 0 0 0 1 
