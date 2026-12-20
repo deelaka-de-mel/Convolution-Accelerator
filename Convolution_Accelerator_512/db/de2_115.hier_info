@@ -3,15 +3,15 @@ CLOCK_50 => clk.IN4
 KEY[0] => reset_sync[0].PRESET
 KEY[0] => reset_sync[1].PRESET
 UART_RXD => UART_RXD.IN1
-UART_TXD <= uart_mmio:u_uart.tx
-LEDG[0] <= busy.DB_MAX_OUTPUT_PORT_TYPE
-LEDG[1] <= conv_accelerator_core:u_accelerator.done
-LEDG[2] <= conv_accelerator_core:u_accelerator.error
-LEDG[3] <= picorv32:u_cpu.trap
-LEDG[4] <= <GND>
-LEDG[5] <= <GND>
-LEDG[6] <= <GND>
-LEDG[7] <= <GND>
+UART_TXD << uart_mmio:u_uart.tx
+LEDG[0] << busy.DB_MAX_OUTPUT_PORT_TYPE
+LEDG[1] << conv_accelerator_core:u_accelerator.done
+LEDG[2] << conv_accelerator_core:u_accelerator.error
+LEDG[3] << picorv32:u_cpu.trap
+LEDG[4] << <GND>
+LEDG[5] << <GND>
+LEDG[6] << <GND>
+LEDG[7] << <GND>
 
 
 |soc_top|picorv32:u_cpu

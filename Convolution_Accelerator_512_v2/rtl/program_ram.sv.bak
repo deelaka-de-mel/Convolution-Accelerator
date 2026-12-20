@@ -1,0 +1,37 @@
+// 64-KiB unified instruction/data memory, 32-bit words, synchronous read.
+// firmware.hex consists of 16384 little-endian 32-bit words (one per line).
+module program_ram #(
+    parameter int WORDS = 16384,
+    parameter INIT_FILE = "firmware.hex"
+) (
+    input logic clk,
+    input logic rst,
+    input logic cpu_en,
+    input logic cpu_wr_en,
+    input logic [3:0] cpu_wstrb,
+    input logic [$clog2(WORDS)-1:0] cpu_addr,
+    input logic [31:0] cpu_wdata,
+    output logic [31:0] cpu_rdata,
+    output logic cpu_rvalid
+);
+    (* ramstyle = "M9K" *) logic [31:0] mem [0:WORDS-1];
+    initial $readmemh(INIT_FILE, mem);
+
+    always_ff @(posedge clk) begin
+        if (rst) begin
+            cpu_rvalid <= 1'b0;
+            cpu_rdata <= '0;
+        end else begin
+            cpu_rvalid <= cpu_en && !cpu_wr_en;
+            if (cpu_en) begin
+                if (cpu_wr_en) begin
+                    for (int b=0; b<4; b++)
+                        if (cpu_wstrb[b])
+                            mem[cpu_addr][8*b +: 8] <= cpu_wdata[8*b +: 8];
+                end else begin
+                    cpu_rdata <= mem[cpu_addr];
+                end
+            end
+        end
+    end
+endmodule

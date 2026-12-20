@@ -28,14 +28,14 @@ module conv_pe #(
     logic signed [19:0] sum_s3  [0:1];
     logic signed [19:0] sum_s4;
 
-    logic v0, v1, v2, v3, v4;
-    logic l0, l1, l2, l3, l4;
-    logic r0, r1, r2, r3, r4;
+    logic v0, v1, v2, v3, v4;   //valid
+    logic l0, l1, l2, l3, l4;   // pipeline registers for TLAST signal
+    logic r0, r1, r2, r3, r4;   //ready
 
     // Backpressure propagates from the output toward the input.
     always_comb begin
-        r4 = !v4 || m_axis_tready;
-        r3 = !v3 || r4;
+        r4 = !v4 || m_axis_tready;  //stage 4 is ready(can accept new data) if stage 4 is empty || the downstream module is ready to accept.
+        r3 = !v3 || r4;             //same logic for stage 3
         r2 = !v2 || r3;
         r1 = !v1 || r2;
         r0 = !v0 || r1;
@@ -61,8 +61,8 @@ module conv_pe #(
         end else begin
             if (r0) begin
                 v0 <= s_axis_tvalid;
-                if (s_axis_tvalid) begin
-                    l0 <= s_axis_tlast;
+                if (s_axis_tvalid) begin    //upstream(window generator) is ready to send window
+                    l0 <= s_axis_tlast;     // last packet is being sent
                     for (i = 0; i < 9; i = i + 1)
                         prod_s0[i] <= $signed({8'b0, 1'b0, s_axis_tdata[i*PIXEL_W +: PIXEL_W]}) *
                                       $signed({{9{weights[i][WEIGHT_W-1]}}, weights[i]});

@@ -1,0 +1,203 @@
+512 x 512 Convolution Accelerator - Terminal Commands (PowerShell)
+================================================================
+
+Run these commands from the Convolution_Accelerator_512 project folder.
+
+1. Install the Python dependencies (first time only):
+
+python -m pip install pyserial pillow
+
+2. Prepare the input image (repeat when changing the image):
+
+python scripts/prepare_image.py images/image.png
+
+3. Find and set the COM port of the connected serial device:
+
+python -m serial.tools.list_ports
+$port = "COM7"
+
+Replace COM5 with the actual port shown by the previous command.
+
+4. Run one of the following filters. Wait for each run to finish before
+   starting another. The nine weights are entered in row-major order.
+
+HOW --shift WORKS
+=================
+The FPGA calculates the signed sum of the nine pixel-weight products.
+It divides this sum by 2^shift, rounds to the nearest integer (ties away
+from zero), and clamps the result to the 8-bit range 0 to 255.
+
+    shift 0 = divide by 1       shift 3 = divide by 8
+    shift 1 = divide by 2       shift 4 = divide by 16
+    shift 2 = divide by 4       shift 9 = divide by 512
+
+For smoothing filters and other brightness-preserving kernels, choose
+weights whose sum equals 2^shift, or closely approximates it. For edge
+filters (weight sum = 0), the shift controls the strength of the response.
+Larger shifts reduce saturation and produce darker edges.
+
+SHARPENING
+    0 -1  0
+   -1  5 -1
+    0 -1  0
+
+python scripts/send_image.py --port $port --weights 0 -1 0 -1 5 -1 0 -1 0 --shift 0 --output output/sharpened.png
+
+Why shift 0? The weights sum to 1, preserving uniform-region brightness.
+
+GENERAL EDGE DETECTION (Laplacian)
+   -1 -1 -1
+   -1  8 -1
+   -1 -1 -1
+
+python scripts/send_image.py --port $port --weights -1 -1 -1 -1 8 -1 -1 -1 -1 --shift 0 --output output/edges.png
+
+Why shift 0? The zero-sum kernel suppresses uniform regions. Keeping the
+full response makes edges prominent, although strong edges can saturate.
+Use shift 3 to scale the maximum positive response of 2040 to 255.
+
+HORIZONTAL EDGE DETECTION (Sobel)
+   -1 -2 -1
+    0  0  0
+    1  2  1
+
+python scripts/send_image.py --port $port --weights -1 -2 -1 0 0 0 1 2 1 --shift 0 --output output/horizontal_edges.png
+
+Why shift 0? It retains the full gradient response for stronger-looking
+edges. Shift 2 divides by 4 and maps the maximum response of 1020 to 255.
+
+HORIZONTAL EDGE DETECTION (opposite polarity)
+    1  2  1
+    0  0  0
+   -1 -2 -1
+
+python scripts/send_image.py --port $port --weights 1 2 1 0 0 0 -1 -2 -1 --shift 0 --output output/horizontal_edges_reverse.png
+
+Why shift 0? It gives the same response strength as the previous Sobel
+kernel with the opposite sign. Shift 2 provides the same scaled option.
+
+VERTICAL EDGE DETECTION (Sobel)
+   -1  0  1
+   -2  0  2
+   -1  0  1
+
+python scripts/send_image.py --port $port --weights -1 0 1 -2 0 2 -1 0 1 --shift 2 --output output/vertical_edges.png
+
+Why shift 2? The positive coefficients sum to 4, so the maximum possible
+positive response is 4 x 255 = 1020. Dividing by 4 avoids saturation.
+
+VERTICAL EDGE DETECTION (opposite polarity)
+    1  0 -1
+    2  0 -2
+    1  0 -1
+
+python scripts/send_image.py --port $port --weights 1 0 -1 2 0 -2 1 0 -1 --shift 2 --output output/vertical_edges_reverse.png
+
+Why shift 2? Dividing by 4 gives the same scaling as the vertical Sobel.
+
+GAUSSIAN BLUR
+    1  2  1
+    2  4  2
+    1  2  1
+
+python scripts/send_image.py --port $port --weights 1 2 1 2 4 2 1 2 1 --shift 4 --output output/gaussian_blur.png
+
+Why shift 4? The weights sum to 16. Dividing by 16 normalizes the weighted
+average, preserves brightness in flat regions, and prevents saturation.
+
+BOX BLUR (approximate 3 x 3 mean)
+   57 57 57
+   57 57 57
+   57 57 57
+
+python scripts/send_image.py --port $port --weights 57 57 57 57 57 57 57 57 57 --shift 9 --output output/box_blur.png
+
+Why shift 9? A 3 x 3 mean requires division by 9. This choice approximates
+each coefficient 1/9 with 57/512 using the FPGA's power-of-two division.
+The total gain is 513/512, approximately 0.2% above unity.
+
+STRONG SHARPENING
+   -1 -1 -1
+   -1  9 -1
+   -1 -1 -1
+
+python scripts/send_image.py --port $port --weights -1 -1 -1 -1 9 -1 -1 -1 -1 --shift 0 --output output/strong_sharpen.png
+
+Why shift 0? The weights sum to 1, so flat regions retain their brightness
+while the larger negative surround produces stronger sharpening.
+
+FOUR-NEIGHBOR LAPLACIAN (general edge detection)
+    0 -1  0
+   -1  4 -1
+    0 -1  0
+
+python scripts/send_image.py --port $port --weights 0 -1 0 -1 4 -1 0 -1 0 --shift 2 --output output/laplacian_4.png
+
+Why shift 2? The maximum positive response is 4 x 255 = 1020. Dividing
+by 4 keeps the positive response within the output pixel range.
+
+HORIZONTAL EDGE DETECTION (Prewitt)
+   -1 -1 -1
+    0  0  0
+    1  1  1
+
+python scripts/send_image.py --port $port --weights -1 -1 -1 0 0 0 1 1 1 --shift 2 --output output/prewitt_horizontal.png
+
+Why shift 2? The maximum positive response is 765. Dividing by 4 keeps
+the response below 255. Shift 1 can give brighter edges with some clipping.
+
+VERTICAL EDGE DETECTION (Prewitt)
+   -1  0  1
+   -1  0  1
+   -1  0  1
+
+python scripts/send_image.py --port $port --weights -1 0 1 -1 0 1 -1 0 1 --shift 2 --output output/prewitt_vertical.png
+
+Why shift 2? The same 765 maximum and division by 4 apply to this direction.
+
+HORIZONTAL EDGE DETECTION (Scharr)
+   -3 -10 -3
+    0   0  0
+    3  10  3
+
+python scripts/send_image.py --port $port --weights -3 -10 -3 0 0 0 3 10 3 --shift 4 --output output/scharr_horizontal.png
+
+Why shift 4? Positive weights sum to 16. Dividing by 16 maps a maximum
+positive response of 4080 to 255.
+
+VERTICAL EDGE DETECTION (Scharr)
+   -3  0  3
+  -10  0 10
+   -3  0  3
+
+python scripts/send_image.py --port $port --weights -3 0 3 -10 0 10 -3 0 3 --shift 4 --output output/scharr_vertical.png
+
+Why shift 4? Dividing by 16 gives the same scaling as horizontal Scharr.
+
+EMBOSS (diagonal relief)
+   -2 -1  0
+   -1  1  1
+    0  1  2
+
+python scripts/send_image.py --port $port --weights -2 -1 0 -1 1 1 0 1 2 --shift 0 --output output/emboss.png
+
+Why shift 0? The weights sum to 1, retaining flat-region brightness while
+accentuating diagonal transitions. The FPGA has no additive gray offset,
+so negative responses become black and strong positive responses clip.
+
+IDENTITY (pass-through)
+    0  0  0
+    0  1  0
+    0  0  0
+
+python scripts/send_image.py --port $port --weights 0 0 0 0 1 0 0 0 0 --shift 0 --output output/identity.png
+
+Why shift 0? The center coefficient is 1, so scaling is unnecessary and
+the interior pixels remain identical to the input.
+
+The FPGA clamps negative responses to zero and positive responses to 255
+at maximum. To see both polarities of an edge, run the kernel and its
+sign-reversed version separately. A single run cannot compute absolute
+gradient magnitude with this quantizer.
+Each run creates a 510 x 510 PNG and a matching raw BIN file in output/.
+Running a command again overwrites its previous output files.
