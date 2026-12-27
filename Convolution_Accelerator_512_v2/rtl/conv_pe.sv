@@ -64,8 +64,8 @@ module conv_pe #(
                 if (s_axis_tvalid) begin    //upstream(window generator) is ready to send window
                     l0 <= s_axis_tlast;     // last packet is being sent
                     for (i = 0; i < 9; i = i + 1)
-                        prod_s0[i] <= $signed({8'b0, 1'b0, s_axis_tdata[i*PIXEL_W +: PIXEL_W]}) *
-                                      $signed({{9{weights[i][WEIGHT_W-1]}}, weights[i]});
+                        prod_s0[i] <= $signed({1'b0, s_axis_tdata[i*PIXEL_W +: PIXEL_W]}) *
+                                                                        $signed(weights[i]);
                 end
             end
 
@@ -73,11 +73,11 @@ module conv_pe #(
                 v1 <= v0;
                 if (v0) begin
                     l1 <= l0;
-                    sum_s1[0] <= {prod_s0[0][16], prod_s0[0]} + {prod_s0[1][16], prod_s0[1]};
-                    sum_s1[1] <= {prod_s0[2][16], prod_s0[2]} + {prod_s0[3][16], prod_s0[3]};
-                    sum_s1[2] <= {prod_s0[4][16], prod_s0[4]} + {prod_s0[5][16], prod_s0[5]};
-                    sum_s1[3] <= {prod_s0[6][16], prod_s0[6]} + {prod_s0[7][16], prod_s0[7]};
-                    sum_s1[4] <= {{1{prod_s0[8][16]}}, prod_s0[8]};
+                    sum_s1[0] <= prod_s0[0] + prod_s0[1];
+                    sum_s1[1] <= prod_s0[2] + prod_s0[3];
+                    sum_s1[2] <= prod_s0[4] + prod_s0[5];
+                    sum_s1[3] <= prod_s0[6] + prod_s0[7];
+                    sum_s1[4] <= prod_s0[8];
                 end
             end
 
@@ -85,9 +85,9 @@ module conv_pe #(
                 v2 <= v1;
                 if (v1) begin
                     l2 <= l1;
-                    sum_s2[0] <= {sum_s1[0][17], sum_s1[0]} + {sum_s1[1][17], sum_s1[1]};
-                    sum_s2[1] <= {sum_s1[2][17], sum_s1[2]} + {sum_s1[3][17], sum_s1[3]};
-                    sum_s2[2] <= {{1{sum_s1[4][17]}}, sum_s1[4]};
+                    sum_s2[0] <= sum_s1[0] + sum_s1[1];
+                    sum_s2[1] <= sum_s1[2] + sum_s1[3];
+                    sum_s2[2] <= sum_s1[4];
                 end
             end
 
@@ -95,8 +95,8 @@ module conv_pe #(
                 v3 <= v2;
                 if (v2) begin
                     l3 <= l2;
-                    sum_s3[0] <= {sum_s2[0][18], sum_s2[0]} + {sum_s2[1][18], sum_s2[1]};
-                    sum_s3[1] <= {{1{sum_s2[2][18]}}, sum_s2[2]};
+                    sum_s3[0] <= sum_s2[0] + sum_s2[1];
+                    sum_s3[1] <= sum_s2[2];
                 end
             end
 
